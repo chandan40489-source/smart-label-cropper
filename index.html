@@ -20,6 +20,18 @@ canvas{max-width:100%;height:auto;display:block;touch-action:none}#overlay{posit
 .small{font-size:12px;color:#64748b;line-height:1.45}.status{font-size:13px;color:#475569;margin-top:9px}
 h2{font-size:16px;margin:0 0 12px}.tools{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 button:disabled{opacity:.45}#download{background:#087443} .counter{font-weight:700;color:#334155}
+
+.seg{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;background:#f0eee7;padding:6px;border-radius:16px;margin-top:8px}
+.seg button{background:transparent;color:#626b7b;padding:11px 4px;font-size:13px}
+.seg button.active{background:white;color:#172033;box-shadow:0 2px 8px #0001}
+.paper-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.paper{background:white;color:#172033;border:2px solid #e4e1d8;text-align:left;padding:12px 10px;min-height:70px}
+.paper b{display:block;font-size:14px}.paper small{display:block;color:#687386;font-size:12px;margin:3px 0 0 29px;font-weight:500}
+.paper.active{background:#efffc2;border-color:#172033}
+.toggle-row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;font-weight:650}
+.toggle-row input{width:48px;height:25px;accent-color:#b7ef19}
+@media(max-width:390px){.seg button{font-size:11px}.paper b{font-size:12px}.paper small{font-size:10px}}
+
 </style>
 </head>
 <body>
@@ -50,6 +62,40 @@ button:disabled{opacity:.45}#download{background:#087443} .counter{font-weight:7
 <div class="status" id="queue">0 pages added to export.</div>
 <button id="download" style="width:100%;margin-top:10px" disabled>Download cropped PDF</button>
 </section>
+
+<section class="panel" id="print-options">
+<h2>Print & order options</h2>
+<div class="row"><button id="printBtn">🖨 Print</button><button class="secondary" id="shareBtn">↗ Share</button></div>
+<div class="tools" style="margin-top:12px">
+<button class="secondary" id="invoiceBtn">▢ Invoices (A4)</button><button class="secondary" id="picklistBtn">☷ Picklist PDF</button>
+<button class="secondary" id="manifestBtn">▢ Courier Manifest</button><button class="secondary" id="csvBtn">▱ Orders CSV</button>
+<label class="filebtn" for="file">＋ New files</label></div>
+<p class="small" id="actionNote">Invoice, picklist, manifest and CSV generation require marketplace order data; these actions are shown but need a later data-integration step.</p>
+<hr style="border:0;border-top:1px solid #e5e1d7;margin:16px 0">
+<div class="small" style="font-weight:800;letter-spacing:.08em">PRINT</div>
+<div class="seg" id="printModes"><button class="active" data-mode="labels">Labels</button><button data-mode="label-invoice">Label + invoice</button><button data-mode="invoices">Invoices</button><button data-mode="original">Original</button></div>
+<div class="small" style="font-weight:800;letter-spacing:.08em;margin:16px 0 8px">PAPER</div>
+<div class="paper-grid" id="paperChoices">
+<button class="paper active" data-paper="4x6"><b>▢　4 × 6 in</b><small>Thermal 100×150 mm</small></button>
+<button class="paper" data-paper="4x4"><b>▢　4 × 4 in</b><small>Thermal 100×100 mm</small></button>
+<button class="paper" data-paper="3x5"><b>▢　3 × 5 in</b><small>Thermal 75×125 mm</small></button>
+<button class="paper" data-paper="a4-1"><b>▢　A4 · 1 up</b><small>Laser / inkjet</small></button>
+<button class="paper" data-paper="a4-2"><b>▢　A4 · 2 up</b><small>Half-sheet stickers</small></button>
+<button class="paper" data-paper="a4-4"><b>▢　A4 · 4 up</b><small>Saves 75% paper</small></button>
+<button class="paper" data-paper="a4-6"><b>▢　A4 · 6 up</b><small>6-division sticker sheets</small></button>
+<button class="paper" data-paper="a4-smart"><b>▤　A4 · Smart fit</b><small>6 up · 4 + 2 rotated</small></button>
+<button class="paper" data-paper="a4-8"><b>▣　A4 · 8 up</b><small>Most labels per sheet</small></button>
+<button class="paper" data-paper="original"><b>▧　Original</b><small>Exact crop, no scaling</small></button>
+</div>
+<div class="small" style="font-weight:800;letter-spacing:.08em;margin:16px 0 8px">SORT ORDERS</div>
+<select id="sortOrders"><option>Courier partner</option><option>Order date</option><option>Order ID</option><option>SKU</option></select>
+<div class="small" style="font-weight:800;letter-spacing:.08em;margin:16px 0 8px">PRINT ON EACH LABEL</div>
+<div class="toggle-row"><span>SKU, size & qty</span><input type="checkbox" id="skuToggle"></div>
+<div class="toggle-row"><span>Highlight multi-qty orders</span><input type="checkbox" id="multiToggle" checked></div>
+<div class="toggle-row"><span>Print date</span><input type="checkbox" id="dateToggle" checked></div>
+<input id="customText" placeholder="Custom text, e.g. Handle with care" style="width:100%;margin-top:12px;padding:14px;border:1px solid #dedbd2;border-radius:12px;font-size:15px">
+</section>
+
 <section class="panel">
 <h2>How to install on iPhone</h2>
 <p class="small">After this app is hosted on a secure website, open its link in Safari → tap Share → Add to Home Screen. This downloaded ZIP is the app source package, not an installable iPhone IPA.</p>
@@ -86,4 +132,18 @@ document.getElementById('reset').onclick=()=>{if(baseCanvas){rect={x:0,y:0,w:bas
 document.getElementById('add').onclick=()=>{if(!baseCanvas||!rect||rect.w<10||rect.h<10){say('Please draw a crop box first.');return}const c=document.createElement('canvas');c.width=Math.round(rect.w);c.height=Math.round(rect.h);c.getContext('2d').drawImage(baseCanvas,rect.x,rect.y,rect.w,rect.h,0,0,c.width,c.height);queue.push(c);document.getElementById('queue').textContent=`${queue.length} page(s) added to export.`;document.getElementById('download').disabled=false;say('Crop added. Move to the next page or download.');});
 document.getElementById('download').onclick=async()=>{try{if(!queue.length)return;say('Creating PDF…');const {PDFDocument}=PDFLib;const out=await PDFDocument.create();const choice=document.getElementById('size').value,land=document.getElementById('mode').value==='landscape';let w=288,h=432;if(choice==='3x5'){w=216;h=360}else if(choice==='custom'){w=595;h=842}if(land)[w,h]=[h,w];for(const c of queue){const blob=await new Promise(r=>c.toBlob(r,'image/png'));const bytes=await blob.arrayBuffer();const png=await out.embedPng(bytes);const page=out.addPage([w,h]);const scale=Math.min(w/png.width,h/png.height);const dw=png.width*scale,dh=png.height*scale;page.drawImage(png,{x:(w-dw)/2,y:(h-dh)/2,width:dw,height:dh})}const bytes=await out.save();const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));const a=document.createElement('a');a.href=url;a.download='cropped-labels.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);say('PDF ready. Use Share/Open in your printer app to print.')}catch(e){say('Export failed: '+e.message)}};
 </script>
+
+<script>
+(()=> {
+ const modes=document.querySelectorAll('#printModes button');
+ modes.forEach(b=>b.addEventListener('click',()=>{modes.forEach(x=>x.classList.remove('active'));b.classList.add('active');}));
+ const papers=document.querySelectorAll('#paperChoices .paper');
+ papers.forEach(b=>b.addEventListener('click',()=>{papers.forEach(x=>x.classList.remove('active'));b.classList.add('active');const note=document.getElementById('actionNote');note.textContent='Selected '+b.innerText.replace(/\s+/g,' ').trim()+'. Multi-up A4 layout is a planned next upgrade; current crop export remains available.';}));
+ const note=document.getElementById('actionNote');
+ ['invoiceBtn','picklistBtn','manifestBtn','csvBtn'].forEach(id=>document.getElementById(id).addEventListener('click',()=>{note.textContent='This feature needs marketplace order-data parsing and is not active in this build yet. We can implement it after testing your sample order PDF/CSV.';}));
+ document.getElementById('printBtn').addEventListener('click',()=>{note.textContent='Download the cropped PDF first, then open it and choose Share → Print on iPhone.';});
+ document.getElementById('shareBtn').addEventListener('click',()=>{note.textContent='Download the cropped PDF first, then use iPhone Share to send it to Files or your printer app.';});
+})();
+</script>
+
 </body></html>
