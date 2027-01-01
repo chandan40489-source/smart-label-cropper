@@ -12,7 +12,7 @@ header{padding:18px 4px 12px}h1{font-size:25px;margin:0 0 5px}header p{margin:0;
 .panel{background:white;border-radius:18px;padding:15px;margin:12px 0;box-shadow:0 3px 16px #0f172a0c}
 button,.filebtn,select{border:0;border-radius:12px;padding:12px 14px;font-size:15px;font-weight:650}
 button,.filebtn{background:#172033;color:white;cursor:pointer}button.secondary{background:#e9edf5;color:#172033}
-input[type=file]{display:none}.filebtn{display:block;text-align:center}
+input[type=file]{display:block;width:100%;margin-top:10px;font-size:14px}.filebtn{display:block;text-align:center}
 .row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.row>*{flex:1}
 select{background:#f0f3f8;width:100%;color:#172033}
 #stage{position:relative;background:#e5e7eb;border-radius:12px;overflow:hidden;min-height:180px;display:flex;align-items:center;justify-content:center}
@@ -38,7 +38,7 @@ button:disabled{opacity:.45}#download{background:#087443} .counter{font-weight:7
 <header><h1>✂️ Smart Label Cropper</h1><p>Crop shipping labels for thermal printing • Files stay on your device</p></header>
 <section class="panel">
 <label class="filebtn" for="file">Choose PDF or Image</label>
-<input id="file" type="file" accept="application/pdf,image/*" multiple>
+<input id="file" type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp" multiple aria-label="Choose PDF or image files">
 <p class="small">Select a shipping-label PDF or photo. For PDFs, crop each page you want to include, then export as one print-ready PDF.</p>
 <div class="status" id="status">No file selected.</div>
 </section>
@@ -99,13 +99,26 @@ button:disabled{opacity:.45}#download{background:#087443} .counter{font-weight:7
 <section class="panel">
 <h2>How to install on iPhone</h2>
 <p class="small">After this app is hosted on a secure website, open its link in Safari → tap Share → Add to Home Screen. This downloaded ZIP is the app source package, not an installable iPhone IPA.</p>
-<p class="small">First version supports manual crop of PDF pages and images, then exports a 4×6, 3×5, or A4 PDF. Marketplace-specific auto-detection, courier sorting, invoice separation and direct Bluetooth printing are not included yet.</p>
+<p class="small">First version supports manual crop of PDF pages and images, then exports a 4×6, 3×5, or A4 PDF. Marketplace-specific automatic detection, invoice separation, picklist, manifest, CSV parsing and direct Bluetooth printing need marketplace sample files and are not yet implemented.</p>
 </section>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script>
+// Load PDF libraries from a matching CDN pair; show an actionable error if blocked.
+let pdfWorkerUrl='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+function loadExternalScript(url){return new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=url;s.async=true;s.onload=()=>resolve(url);s.onerror=()=>{s.remove();reject(new Error('Library CDN unavailable'));};document.head.appendChild(s);});}
+async function ensureLibraries(){
+ if(!window.pdfjsLib){
+  try{await loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');pdfWorkerUrl='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';}
+  catch(e){await loadExternalScript('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js');pdfWorkerUrl='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';}
+ }
+ if(!window.PDFLib){
+  try{await loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js');}
+  catch(e){await loadExternalScript('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js');}
+ }
+ if(!window.pdfjsLib||!window.PDFLib)throw new Error('PDF tools could not load. Check internet and reload the page.');
+ pdfjsLib.GlobalWorkerOptions.workerSrc=pdfWorkerUrl;
+}
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(()=>{});
-if(window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
 const fileInput=document.getElementById('file'),stage=document.getElementById('stage'),statusEl=document.getElementById('status');
 const overlay=document.createElement('canvas');overlay.id='overlay';
 let pages=[],idx=0,baseCanvas=null,rect=null,dragStart=null,queue=[];
@@ -122,27 +135,86 @@ function pos(e){const b=overlay.getBoundingClientRect();return {x:(e.clientX-b.l
 overlay.addEventListener('pointerdown',e=>{if(!baseCanvas)return;overlay.setPointerCapture(e.pointerId);dragStart=pos(e);rect={x:dragStart.x,y:dragStart.y,w:0,h:0};paint()});
 overlay.addEventListener('pointermove',e=>{if(!dragStart)return;const p=pos(e);rect={x:Math.min(p.x,dragStart.x),y:Math.min(p.y,dragStart.y),w:Math.abs(p.x-dragStart.x),h:Math.abs(p.y-dragStart.y)};paint()});
 overlay.addEventListener('pointerup',()=>{dragStart=null});
-async function loadPdf(file){const data=await file.arrayBuffer();const pdf=await pdfjsLib.getDocument({data}).promise;for(let n=1;n<=pdf.numPages;n++){const pg=await pdf.getPage(n),vp=pg.getViewport({scale:1.5}),c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;pages.push({canvas:c,name:file.name});}}
+async function loadPdf(file){
+ const data=new Uint8Array(await file.arrayBuffer());
+ const task=pdfjsLib.getDocument({data, isEvalSupported:false});
+ const pdf=await task.promise;
+ for(let n=1;n<=pdf.numPages;n++){
+  say('Rendering '+file.name+' — page '+n+' of '+pdf.numPages+'…');
+  const pg=await pdf.getPage(n),vp=pg.getViewport({scale:1.5}),c=document.createElement('canvas');
+  c.width=Math.ceil(vp.width);c.height=Math.ceil(vp.height);
+  const ctx=c.getContext('2d',{alpha:false});
+  await pg.render({canvasContext:ctx,viewport:vp}).promise;
+  pages.push({canvas:c,name:file.name});
+ }
+ await task.destroy();
+}
 async function loadImage(file){const url=URL.createObjectURL(file);const img=new Image();await new Promise((r,j)=>{img.onload=r;img.onerror=j;img.src=url});const c=document.createElement('canvas');const scale=Math.min(2,2400/Math.max(img.width,img.height));c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);c.getContext('2d').drawImage(img,0,0,c.width,c.height);pages.push({canvas:c,name:file.name});URL.revokeObjectURL(url)}
-fileInput.addEventListener('change',async()=>{pages=[];queue=[];idx=0;rect=null;document.getElementById('queue').textContent='0 pages added to export.';document.getElementById('download').disabled=true;
- try{for(const f of fileInput.files){say('Loading '+f.name+'…');if(f.type==='application/pdf'||f.name.toLowerCase().endsWith('.pdf'))await loadPdf(f);else await loadImage(f)}if(!pages.length)throw Error('No supported files selected');baseCanvas=pages[0].canvas;rect={x:0,y:0,w:baseCanvas.width,h:baseCanvas.height};draw();say(`${pages.length} page(s) loaded. Draw a crop area.`)}catch(e){say('Could not open file: '+e.message)}});
+fileInput.addEventListener('change',async()=>{
+ const selected=Array.from(fileInput.files||[]); pages=[];queue=[];idx=0;rect=null;
+ document.getElementById('queue').textContent='0 pages added to export.';document.getElementById('download').disabled=true;
+ if(!selected.length){say('No file selected. Tap Choose PDF or Image and select a file.');return;}
+ try{
+  say('Loading PDF support…'); await ensureLibraries();
+  for(const f of selected){
+   const isPdf=f.type==='application/pdf'||f.name.toLowerCase().endsWith('.pdf');
+   const isImage=f.type.startsWith('image/')||/\.(png|jpe?g|webp)$/i.test(f.name);
+   if(isPdf){await loadPdf(f)} else if(isImage){say('Loading '+f.name+'…');await loadImage(f)} else {say('Skipped unsupported file: '+f.name);}
+  }
+  if(!pages.length)throw new Error('No supported PDF pages or images were found.');
+  baseCanvas=pages[0].canvas;rect={x:0,y:0,w:baseCanvas.width,h:baseCanvas.height};draw();
+  say(`${pages.length} page(s) loaded. Draw a crop area, or tap Add cropped page to use the full page.`);
+ }catch(e){console.error(e);say('Could not open file: '+(e&&e.message?e.message:String(e))+'. Check internet connection, then reload the website.');}
+ fileInput.value='';
+});
 function showPage(){baseCanvas=pages[idx].canvas;rect={x:0,y:0,w:baseCanvas.width,h:baseCanvas.height};draw()}
 prev.onclick=()=>{if(idx>0){idx--;showPage()}};next.onclick=()=>{if(idx<pages.length-1){idx++;showPage()}};
 document.getElementById('reset').onclick=()=>{if(baseCanvas){rect={x:0,y:0,w:baseCanvas.width,h:baseCanvas.height};paint()}};
-document.getElementById('add').onclick=()=>{if(!baseCanvas||!rect||rect.w<10||rect.h<10){say('Please draw a crop box first.');return}const c=document.createElement('canvas');c.width=Math.round(rect.w);c.height=Math.round(rect.h);c.getContext('2d').drawImage(baseCanvas,rect.x,rect.y,rect.w,rect.h,0,0,c.width,c.height);queue.push(c);document.getElementById('queue').textContent=`${queue.length} page(s) added to export.`;document.getElementById('download').disabled=false;say('Crop added. Move to the next page or download.');});
-document.getElementById('download').onclick=async()=>{try{if(!queue.length)return;say('Creating PDF…');const {PDFDocument}=PDFLib;const out=await PDFDocument.create();const choice=document.getElementById('size').value,land=document.getElementById('mode').value==='landscape';let w=288,h=432;if(choice==='3x5'){w=216;h=360}else if(choice==='custom'){w=595;h=842}if(land)[w,h]=[h,w];for(const c of queue){const blob=await new Promise(r=>c.toBlob(r,'image/png'));const bytes=await blob.arrayBuffer();const png=await out.embedPng(bytes);const page=out.addPage([w,h]);const scale=Math.min(w/png.width,h/png.height);const dw=png.width*scale,dh=png.height*scale;page.drawImage(png,{x:(w-dw)/2,y:(h-dh)/2,width:dw,height:dh})}const bytes=await out.save();const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));const a=document.createElement('a');a.href=url;a.download='cropped-labels.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);say('PDF ready. Use Share/Open in your printer app to print.')}catch(e){say('Export failed: '+e.message)}};
+document.getElementById('add').onclick=()=>{if(!baseCanvas||!rect||rect.w<10||rect.h<10){say('Please draw a crop box first.');return}const c=document.createElement('canvas');c.width=Math.round(rect.w);c.height=Math.round(rect.h);c.getContext('2d').drawImage(baseCanvas,rect.x,rect.y,rect.w,rect.h,0,0,c.width,c.height);queue.push(c);document.getElementById('queue').textContent=`${queue.length} page(s) added to export.`;document.getElementById('download').disabled=false;say('Crop added. Move to the next page or download.');};
+let lastExportBlob=null;
+function selectedPaper(){return document.querySelector('#paperChoices .paper.active')?.dataset.paper||'4x6'}
+function selectedMode(){return document.querySelector('#printModes button.active')?.dataset.mode||'labels'}
+function paperSpec(key){
+ const inch=72;
+ const specs={ '4x6':[4*inch,6*inch], '4x4':[4*inch,4*inch], '3x5':[3*inch,5*inch], 'a4-1':[595.28,841.89], 'a4-2':[595.28,841.89], 'a4-4':[595.28,841.89], 'a4-6':[595.28,841.89], 'a4-smart':[595.28,841.89], 'a4-8':[595.28,841.89], 'original':[595.28,841.89]};
+ return specs[key]||specs['4x6'];
+}
+function slotsFor(key,w,h){
+ if(key==='a4-2')return [2,1]; if(key==='a4-4')return [2,2]; if(key==='a4-6')return [2,3]; if(key==='a4-8')return [2,4];
+ if(key==='a4-smart')return [2,3]; return [1,1];
+}
+async function makeExport(){
+ if(!queue.length)throw new Error('Add at least one cropped page first.');
+ await ensureLibraries();const {PDFDocument}=PDFLib;const out=await PDFDocument.create();
+ const key=selectedPaper(),mode=selectedMode();let [pw,ph]=paperSpec(key);if(document.getElementById('mode').value==='landscape'&&key!=='original'){[pw,ph]=[ph,pw];}
+ const [cols,rows]=slotsFor(key,pw,ph),margin=key.startsWith('a4-')?18:0,gap=key.startsWith('a4-')?8:0;
+ const cellW=(pw-2*margin-(cols-1)*gap)/cols,cellH=(ph-2*margin-(rows-1)*gap)/rows;
+ for(let i=0;i<queue.length;i++){
+  const c=queue[i],blob=await new Promise(r=>c.toBlob(r,'image/png'));if(!blob)throw new Error('Could not prepare a cropped image.');
+  const png=await out.embedPng(await blob.arrayBuffer());
+  if(i%(cols*rows)===0)out.addPage([pw,ph]);
+  const page=out.getPages()[out.getPageCount()-1],slot=i%(cols*rows),col=slot%cols,row=Math.floor(slot/cols);
+  const scale=Math.min(cellW/png.width,cellH/png.height),dw=png.width*scale,dh=png.height*scale;
+  const x=margin+col*(cellW+gap)+(cellW-dw)/2,y=ph-margin-(row+1)*cellH-row*gap+(cellH-dh)/2;
+  page.drawImage(png,{x,y,width:dw,height:dh});
+ }
+ lastExportBlob=new Blob([await out.save()],{type:'application/pdf'});return lastExportBlob;
+}
+function downloadBlob(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
+document.getElementById('download').onclick=async()=>{try{say('Creating print PDF…');const blob=await makeExport();downloadBlob(blob,'smart-label-cropper.pdf');say('PDF created. You can open it from Downloads or share it.');}catch(e){say('Export failed: '+e.message);}};
 </script>
 
 <script>
-(()=> {
+(()=>{
  const modes=document.querySelectorAll('#printModes button');
- modes.forEach(b=>b.addEventListener('click',()=>{modes.forEach(x=>x.classList.remove('active'));b.classList.add('active');}));
+ modes.forEach(b=>b.addEventListener('click',()=>{modes.forEach(x=>x.classList.remove('active'));b.classList.add('active');document.getElementById('actionNote').textContent='Print mode selected: '+b.textContent+'. Label + invoice and invoice-only require the matching invoice PDF to be uploaded; current crop export prints selected crop pages.';}));
  const papers=document.querySelectorAll('#paperChoices .paper');
- papers.forEach(b=>b.addEventListener('click',()=>{papers.forEach(x=>x.classList.remove('active'));b.classList.add('active');const note=document.getElementById('actionNote');note.textContent='Selected '+b.innerText.replace(/\s+/g,' ').trim()+'. Multi-up A4 layout is a planned next upgrade; current crop export remains available.';}));
+ papers.forEach(b=>b.addEventListener('click',()=>{papers.forEach(x=>x.classList.remove('active'));b.classList.add('active');document.getElementById('actionNote').textContent='Paper selected: '+b.innerText.replace(/\s+/g,' ').trim()+'. A4 multi-up choices place multiple cropped labels on each A4 page.';}));
  const note=document.getElementById('actionNote');
- ['invoiceBtn','picklistBtn','manifestBtn','csvBtn'].forEach(id=>document.getElementById(id).addEventListener('click',()=>{note.textContent='This feature needs marketplace order-data parsing and is not active in this build yet. We can implement it after testing your sample order PDF/CSV.';}));
- document.getElementById('printBtn').addEventListener('click',()=>{note.textContent='Download the cropped PDF first, then open it and choose Share → Print on iPhone.';});
- document.getElementById('shareBtn').addEventListener('click',()=>{note.textContent='Download the cropped PDF first, then use iPhone Share to send it to Files or your printer app.';});
+ async function getBlob(){return lastExportBlob||await makeExport();}
+ document.getElementById('printBtn').addEventListener('click',async()=>{try{note.textContent='Preparing print file…';const blob=await getBlob();const url=URL.createObjectURL(blob);const w=window.open(url,'_blank');if(!w){downloadBlob(blob,'smart-label-cropper.pdf');note.textContent='Popup blocked: PDF downloaded. Open it and choose Print.';}else note.textContent='Print PDF opened. Use the browser Share/Print command.';setTimeout(()=>URL.revokeObjectURL(url),120000);}catch(e){note.textContent='First upload a PDF/image and add at least one crop. '+e.message;}});
+ document.getElementById('shareBtn').addEventListener('click',async()=>{try{const blob=await getBlob();const file=new File([blob],'smart-label-cropper.pdf',{type:'application/pdf'});if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:'Cropped shipping labels'});note.textContent='Share sheet opened.';}else{downloadBlob(blob,file.name);note.textContent='PDF downloaded. Use the iPhone Share button in Files to send it.';}}catch(e){if(e.name!=='AbortError')note.textContent='Share unavailable: '+e.message;}});
+ ['invoiceBtn','picklistBtn','manifestBtn','csvBtn'].forEach(id=>document.getElementById(id).addEventListener('click',()=>{note.textContent='This export needs marketplace order data and exact field mapping. Upload a sample Meesho order PDF/CSV so these can be implemented accurately; this button does not generate a fake report.';}));
 })();
 </script>
 
